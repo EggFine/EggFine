@@ -2,4 +2,4 @@
 
 ### **I'm EggFine 🥚**,
 
- ![Static Badge](https://img.shields.io/badge/Alive%20%26%20Hardworking-green?style=for-the-badge&label=Status) ![Static Badge](https://img.shields.io/badge/21%20Years%20Old-blue?style=for-the-badge&label=Age) ![Static Badge]
+ ![Static Badge](https://img.shields.io/badge/Alive%20%26%20Hardworking-green?style=for-the-badge&label=Status) ![Static Badge](https://img.shields.io/badge/21%20Years%20Old-blue?style=for-the-badge&label=Age)
