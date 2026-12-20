@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """Count lines of code across cloned repositories and draw an SVG card.
 
-Usage: python3 loc.py <repos-dir> <output.svg> [--report]
+Usage:
+  python3 loc.py count <repos-dir> <out-dir> [--meta repos.json] [--report]
+  python3 loc.py draw <out-dir>
+
+count writes <out-dir>/loc.json (totals only, no repository names) and draws
+<out-dir>/loc.svg from it; draw redraws the card from an existing loc.json.
+--meta takes the JSON of `gh repo list --json visibility,stargazerCount,createdAt`
+and adds stars (public repositories) and the year of the first repository.
 
 Each folder directly inside <repos-dir> is one repository. Only source code is
 counted: blank lines and comment-only lines are left out, and so are generated,
@@ -16,6 +23,7 @@ a public repository are public, and they would show private repository names.
 """
 
 import hashlib
+import json
 import os
 import re
 import sys
@@ -222,7 +230,11 @@ def scan(root, exclude):
     return per_lang, per_repo, skipped
 
 
+
+
 # Card styling: GitHub Linguist language colors, the profile's orange and gray.
+# The background is transparent, so both inks were chosen to read on GitHub's
+# light and dark themes alike.
 COLORS = {
     "Rust": "#dea584", "TypeScript": "#3178c6", "JavaScript": "#f1e05a", "Java": "#b07219",
     "Kotlin": "#A97BFF", "Go": "#00ADD8", "Dart": "#00B4AB", "Python": "#3572A5",
@@ -237,7 +249,9 @@ COLORS = {
 OTHER = "#8b949e"
 ACCENT = "#D97706"
 TEXT = "#6E7681"
-FONT = "'Segoe UI', Ubuntu, 'Helvetica Neue', Sans-Serif"
+FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif"
+
+W = 900  # card width; content runs edge to edge so it lines up with the README
 
 
 def short(n):
@@ -248,61 +262,104 @@ def short(n):
     return str(n)
 
 
-def draw(per_lang, repos):
-    total = sum(per_lang.values())
-    ranked = per_lang.most_common()
-    shown = ranked if len(ranked) <= 9 else ranked[:8] + [("Other", sum(n for _, n in ranked[8:]))]
+def draw(data):
+    total = data["lines"]
+    ranked = list(data["languages"].items())
+    shown = ranked if len(ranked) <= 8 else ranked[:7] + [("Other", sum(n for _, n in ranked[7:]))]
+    parts = []
+
+    # Headline: lines of code on the left, up to three smaller figures on the
+    # right, every label above its number and all numbers on one baseline.
+    label_y, number_y = 12, 62
+    parts.append(f'<text x="0" y="{label_y}" class="label">LINES OF CODE</text>')
+    parts.append(f'<text x="0" y="{number_y}" class="hero">{total:,}</text>')
+    stats = [(name, str(data[key])) for key, name in
+             (("repositories", "REPOSITORIES"), ("stars", "STARS"), ("since", "SINCE"))
+             if key in data]
+    placed, x_end = [], W
+    for name, value in reversed(stats):  # laid out from the right edge inwards
+        width = max(len(name) * 7.5 + (len(name) - 1) * 1.4, len(value) * 18.5)
+        x = x_end - width
+        placed.append((x, name, value))
+        x_end = x - 44
+    for x, name, value in reversed(placed):
+        parts.append(f'<line x1="{x - 22:.1f}" y1="0" x2="{x - 22:.1f}" y2="66" class="rule"/>')
+        parts.append(f'<text x="{x:.1f}" y="{label_y}" class="label">{name}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{number_y}" class="stat">{value}</text>')
 
     # Stacked bar: one segment per language, 2px gaps, rounded outer ends.
-    x0, bar_w, bar_y, bar_h, gap = 25, 445, 104, 8, 2
-    usable = bar_w - gap * (len(shown) - 1)
-    segments, x = [], float(x0)
+    bar_y, bar_h, gap = 94, 10, 2
+    usable = W - gap * (len(shown) - 1)
+    x = 0.0
+    segments = []
     for lang, n in shown:
-        w = usable * n / total
-        segments.append(
-            f'<rect x="{x:.2f}" y="{bar_y}" width="{w:.2f}" height="{bar_h}" '
-            f'fill="{COLORS.get(lang, OTHER)}"/>'
-        )
+        w = max(usable * n / total, 1.5)
+        segments.append(f'<rect x="{x:.2f}" y="{bar_y}" width="{w:.2f}" height="{bar_h}" '
+                        f'fill="{COLORS.get(lang, OTHER)}"/>')
         x += w + gap
+    parts.append(f'<clipPath id="bar"><rect x="0" y="{bar_y}" width="{W}" '
+                 f'height="{bar_h}" rx="5"/></clipPath>')
+    parts.append(f'<g clip-path="url(#bar)">{"".join(segments)}</g>')
 
-    # Legend: three rows, filled column by column, biggest language first.
-    legend = []
+    # Legend: four columns, two rows, biggest language first, read left to right.
+    cols, legend_y, row_h = 4, 138, 28
+    col = W / cols
     for i, (lang, n) in enumerate(shown):
-        lx, ly = 25 + (i // 3) * 150, 138 + (i % 3) * 22
-        legend.append(
-            f'<circle cx="{lx + 5}" cy="{ly - 4}" r="5" fill="{COLORS.get(lang, OTHER)}"/>'
-            f'<text x="{lx + 16}" y="{ly}" class="lang">{escape(lang)} '
-            f'<tspan class="num">{short(n)}</tspan></text>'
-        )
+        lx, ly = (i % cols) * col, legend_y + (i // cols) * row_h
+        parts.append(f'<circle cx="{lx + 5:.1f}" cy="{ly - 5}" r="5" fill="{COLORS.get(lang, OTHER)}"/>')
+        parts.append(f'<text x="{lx + 18:.1f}" y="{ly}" class="lang">{escape(lang)}'
+                     f'<tspan dx="8" class="num">{short(n)}</tspan></text>')
+
+    rows = (len(shown) + cols - 1) // cols
+    note_y = legend_y + (rows - 1) * row_h + 40
+    parts.append(f'<text x="0" y="{note_y}" class="note">Private repositories included. '
+                 f'Comments, blank lines, generated and duplicated code are not counted.</text>')
+    h = note_y + 6
 
     desc = ", ".join(f"{lang} {n:,}" for lang, n in shown)
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="495" height="195" viewBox="0 0 495 195" role="img" aria-labelledby="title desc">
-<title id="title">Lines of code: {total:,} across {repos} repositories</title>
+    figures = ", ".join(f"{name.lower()} {value}" for name, value in stats)
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{h}" viewBox="0 0 {W} {h}" role="img" aria-labelledby="title desc">
+<title id="title">Lines of code: {total:,}{", " + figures if figures else ""}</title>
 <desc id="desc">{escape(desc)}</desc>
 <style>
-.title {{ font: 600 18px {FONT}; fill: {ACCENT}; }}
-.total {{ font: 700 30px {FONT}; fill: {ACCENT}; }}
-.meta {{ font: 400 12px {FONT}; fill: {TEXT}; }}
-.note {{ font: 400 11px {FONT}; fill: {TEXT}; }}
-.lang {{ font: 400 12px {FONT}; fill: {TEXT}; }}
+text {{ font-family: {FONT}; fill: {TEXT}; }}
+.label {{ font-size: 12px; font-weight: 600; letter-spacing: 1.4px; }}
+.hero {{ font-size: 46px; font-weight: 700; fill: {ACCENT}; letter-spacing: -0.5px; }}
+.stat {{ font-size: 32px; font-weight: 600; }}
+.lang {{ font-size: 14px; }}
 .num {{ font-weight: 600; }}
+.note {{ font-size: 12px; }}
+.rule {{ stroke: {TEXT}; stroke-opacity: 0.3; stroke-width: 1; }}
 </style>
-<text x="25" y="35" class="title">Lines of Code</text>
-<text x="25" y="80" class="total">{total:,}</text>
-<text x="470" y="64" text-anchor="end" class="meta">{repos} repositories · including private</text>
-<text x="470" y="80" text-anchor="end" class="note">no comments, blanks, generated or duplicates</text>
-<clipPath id="bar"><rect x="{x0}" y="{bar_y}" width="{bar_w}" height="{bar_h}" rx="4"/></clipPath>
-<g clip-path="url(#bar)">{"".join(segments)}</g>
-{"".join(legend)}
+{chr(10).join(parts)}
 </svg>
 """
 
 
+def write_card(out_dir, data):
+    with open(os.path.join(out_dir, "loc.svg"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(draw(data))
+
+
 def main():
-    args = [a for a in sys.argv[1:] if a != "--report"]
-    if len(args) != 2:
+    argv = sys.argv[1:]
+    report = "--report" in argv
+    argv = [a for a in argv if a != "--report"]
+    meta = None
+    if "--meta" in argv:
+        i = argv.index("--meta")
+        meta = argv[i + 1]
+        del argv[i:i + 2]
+
+    if len(argv) == 2 and argv[0] == "draw":
+        out_dir = argv[1]
+        with open(os.path.join(out_dir, "loc.json"), encoding="utf-8") as f:
+            write_card(out_dir, json.load(f))
+        return
+    if len(argv) != 3 or argv[0] != "count":
         sys.exit(__doc__)
-    root, out = args
+
+    _, root, out_dir = argv
     exclude = set(os.environ.get("LOC_EXCLUDE", "").split())
     per_lang, per_repo, skipped = scan(root, exclude)
     if not per_lang:
@@ -310,19 +367,29 @@ def main():
 
     total = sum(per_lang.values())
     repos = sum(1 for counts in per_repo.values() if counts)
+    data = {"lines": total, "repositories": repos}
+    if meta:
+        with open(meta, encoding="utf-8") as f:
+            listed = json.load(f)
+        data["stars"] = sum(r["stargazerCount"] for r in listed if r["visibility"] == "PUBLIC")
+        data["since"] = int(min(r["createdAt"] for r in listed)[:4])
+    data["languages"] = dict(per_lang.most_common())
+
     print(f"Total: {total:,} lines of code in {repos} repositories")
     for lang, n in per_lang.most_common():
         print(f"  {lang:<14} {n:>10,}")
     print("Skipped: " + (", ".join(f"{k} {v:,}" for k, v in sorted(skipped.items())) or "nothing"))
-    if "--report" in sys.argv:
+    if report:
         print("\nPer repository:")
         for repo, counts in sorted(per_repo.items(), key=lambda kv: -sum(kv[1].values())):
             top = ", ".join(f"{lang} {n:,}" for lang, n in counts.most_common(4))
             print(f"  {repo:<30} {sum(counts.values()):>9,}  {top}")
 
-    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-    with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.write(draw(per_lang, repos))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "loc.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    write_card(out_dir, data)
 
 
 if __name__ == "__main__":

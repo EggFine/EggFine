@@ -28,7 +28,7 @@ jobs:
             exit 1
           fi
           gh repo list "$GITHUB_REPOSITORY_OWNER" --source --limit 1000 \
-            --json name,isEmpty,visibility > "$RUNNER_TEMP/repos.json"
+            --json name,isEmpty,visibility,stargazerCount,createdAt > "$RUNNER_TEMP/repos.json"
           if ! jq -e 'any(.[]; .visibility == "PRIVATE")' "$RUNNER_TEMP/repos.json" > /dev/null; then
             echo "::error::LOC_TOKEN cannot see any private repository. Give it access to all repositories."
             exit 1
@@ -46,17 +46,17 @@ jobs:
       - name: Count lines and draw the card
         env:
           LOC_EXCLUDE: ${{ secrets.LOC_EXCLUDE }}
-        run: python3 .github/scripts/loc.py "$RUNNER_TEMP/repos" assets/loc.svg
+        run: python3 .github/scripts/loc.py count "$RUNNER_TEMP/repos" assets --meta "$RUNNER_TEMP/repos.json"
 
       - name: Commit the card if it changed
         run: |
-          if [ -z "$(git status --porcelain -- assets/loc.svg)" ]; then
+          if [ -z "$(git status --porcelain -- assets)" ]; then
             echo "Card unchanged."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/loc.svg
+          git add assets/loc.svg assets/loc.json
           git commit -m "chore: update lines of code"
           git pull --rebase --quiet
           git push

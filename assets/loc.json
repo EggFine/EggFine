@@ -1,0 +1,29 @@
+{
+  "lines": 928765,
+  "repositories": 54,
+  "stars": 27,
+  "since": 2017,
+  "languages": {
+    "Rust": 490541,
+    "TypeScript": 215497,
+    "Java": 76983,
+    "Kotlin": 53610,
+    "Vue": 39744,
+    "C++": 14299,
+    "Go": 10560,
+    "JavaScript": 6706,
+    "Dart": 5798,
+    "CSS": 5597,
+    "Python": 4012,
+    "HTML": 1816,
+    "C": 1367,
+    "PHP": 760,
+    "Shell": 604,
+    "Groovy": 327,
+    "SQL": 312,
+    "PowerShell": 104,
+    "Swift": 62,
+    "SCSS": 51,
+    "Batchfile": 15
+  }
+}
