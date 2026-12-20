@@ -2,7 +2,9 @@ name: Update age badge
 
 on:
   schedule:
-    # 每月 1 日 00:05 (UTC) 运行；年份变了才会改 README
+    # 生日当天 00:05 (UTC) 更新年龄
+    - cron: '5 0 11 8 *'
+    # 每月 1 日 00:05 (UTC) 保活，顺便核对一次年龄
     - cron: '5 0 1 * *'
   workflow_dispatch:
 
@@ -18,7 +20,11 @@ jobs:
 
       - name: Update age in README
         run: |
-          AGE=$(( $(date -u +%Y) - 2005 ))
+          BIRTH_YEAR=2005
+          BIRTHDAY=0811   # 生日（月日）
+          AGE=$(( $(date -u +%Y) - BIRTH_YEAR ))
+          # 今年生日还没到就减一岁
+          if (( 10#$(date -u +%m%d) < 10#$BIRTHDAY )); then AGE=$(( AGE - 1 )); fi
           sed -i -E "s#badge/[0-9]+%20Years%20Old#badge/${AGE}%20Years%20Old#" README.md
           if git diff --quiet; then
             echo "Age is already ${AGE}, nothing to update."
