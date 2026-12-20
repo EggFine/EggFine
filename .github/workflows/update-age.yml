@@ -1,0 +1,36 @@
+name: Update age badge
+
+on:
+  schedule:
+    # 每月 1 日 00:05 (UTC) 运行；年份变了才会改 README
+    - cron: '5 0 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  update-age:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Update age in README
+        run: |
+          AGE=$(( $(date -u +%Y) - 2005 ))
+          sed -i -E "s#badge/[0-9]+%20Years%20Old#badge/${AGE}%20Years%20Old#" README.md
+          if git diff --quiet; then
+            echo "Age is already ${AGE}, nothing to update."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: update age to ${AGE}"
+          git push
+
+      # 公开仓库 60 天无活动时 GitHub 会自动停用定时任务，每次运行都重新启用一次来保活
+      - name: Keep workflow enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-age.yml/enable"
