@@ -1,0 +1,68 @@
+name: Update lines of code
+
+on:
+  schedule:
+    # 每周一 03:17 (UTC) 统计一次
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # LOC_TOKEN：只读令牌（Contents: Read，All repositories），用来读取私有仓库。
+      # 公开仓库的运行日志所有人都能看到，所以这里不打印任何仓库名。
+      - name: Clone all repositories
+        env:
+          GH_TOKEN: ${{ secrets.LOC_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::LOC_TOKEN is not set, so private repositories cannot be read."
+            exit 1
+          fi
+          gh repo list "$GITHUB_REPOSITORY_OWNER" --source --limit 1000 \
+            --json name,isEmpty,visibility > "$RUNNER_TEMP/repos.json"
+          if ! jq -e 'any(.[]; .visibility == "PRIVATE")' "$RUNNER_TEMP/repos.json" > /dev/null; then
+            echo "::error::LOC_TOKEN cannot see any private repository. Give it access to all repositories."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/repos"
+          jq -r --arg self "${GITHUB_REPOSITORY#*/}" \
+            '.[] | select((.isEmpty | not) and .name != $self) | .name' "$RUNNER_TEMP/repos.json" |
+          while read -r name; do
+            gh repo clone "$GITHUB_REPOSITORY_OWNER/$name" "$RUNNER_TEMP/repos/$name" -- --depth 1 --quiet < /dev/null
+            rm -rf "$RUNNER_TEMP/repos/$name/.git"
+          done
+          echo "Cloned $(ls "$RUNNER_TEMP/repos" | wc -l) repositories."
+
+      # LOC_EXCLUDE：不统计的仓库或目录（如 repo/path），放在 Secret 里，日志中不会显示
+      - name: Count lines and draw the card
+        env:
+          LOC_EXCLUDE: ${{ secrets.LOC_EXCLUDE }}
+        run: python3 .github/scripts/loc.py "$RUNNER_TEMP/repos" assets/loc.svg
+
+      - name: Commit the card if it changed
+        run: |
+          if [ -z "$(git status --porcelain -- assets/loc.svg)" ]; then
+            echo "Card unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/loc.svg
+          git commit -m "chore: update lines of code"
+          git pull --rebase --quiet
+          git push
+
+      # 公开仓库 60 天无活动时 GitHub 会停用定时任务，每次运行都重新启用一次来保活
+      - name: Keep workflow enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-loc.yml/enable"
